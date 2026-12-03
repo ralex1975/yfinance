@@ -1,14 +1,15 @@
+from yfinance._http import HTTPError
 import datetime
-import logging
 import json
-import warnings
-
-import pandas as pd
+import numbers
 import numpy as _np
+import pandas as pd
 
 from yfinance import utils
-from yfinance.data import TickerData
-from yfinance.exceptions import YFNotImplementedError
+from yfinance.config import YfConfig
+from yfinance.const import quote_summary_valid_modules, _BASE_URL_, _QUERY1_URL_
+from yfinance.data import YfData
+from yfinance.exceptions import YFDataException, YFException
 
 info_retired_keys_price = {"currentPrice", "dayHigh", "dayLow", "open", "previousClose", "volume", "volume24Hr"}
 info_retired_keys_price.update({"regularMarket"+s for s in ["DayHigh", "DayLow", "Open", "PreviousClose", "Price", "Volume"]})
@@ -17,62 +18,29 @@ info_retired_keys_price.update({"averageDailyVolume10Day", "averageVolume10days"
 info_retired_keys_exchange = {"currency", "exchange", "exchangeTimezoneName", "exchangeTimezoneShortName", "quoteType"}
 info_retired_keys_marketCap = {"marketCap"}
 info_retired_keys_symbol = {"symbol"}
+
+# Valuation-measure timeseries keys (fundamentals-timeseries API) -> display labels,
+# matching the rows historically shown on the Yahoo key-statistics page.
+_VALUATION_MEASURE_LABELS = {
+    "MarketCap": "Market Cap",
+    "EnterpriseValue": "Enterprise Value",
+    "PeRatio": "Trailing P/E",
+    "ForwardPeRatio": "Forward P/E",
+    "PegRatio": "PEG Ratio (5yr expected)",
+    "PsRatio": "Price/Sales",
+    "PbRatio": "Price/Book",
+    "EnterprisesValueRevenueRatio": "Enterprise Value/Revenue",
+    "EnterprisesValueEBITDARatio": "Enterprise Value/EBITDA",
+}
+# Public freq -> fundamentals-timeseries type prefix for the period columns.
+_VALUATION_FREQ_PREFIX = {"quarterly": "quarterly", "monthly": "monthly",
+                          "yearly": "annual", "trailing": "trailing"}
+
+
 info_retired_keys = info_retired_keys_price | info_retired_keys_exchange | info_retired_keys_marketCap | info_retired_keys_symbol
 
 
-_BASIC_URL_ = "https://query2.finance.yahoo.com/v10/finance/quoteSummary"
-
-
-from collections.abc import MutableMapping
-class InfoDictWrapper(MutableMapping):
-    """ Simple wrapper around info dict, intercepting 'gets' to 
-    print how-to-migrate messages for specific keys. Requires
-    override dict API"""
-
-    def __init__(self, info):
-        self.info = info
-
-    def keys(self):
-        return self.info.keys()
-
-    def __str__(self):
-        return self.info.__str__()
-
-    def __repr__(self):
-        return self.info.__repr__()
-
-    def __contains__(self, k):
-        return k in self.info.keys()
-
-    def __getitem__(self, k):
-        if k in info_retired_keys_price:
-            warnings.warn(f"Price data removed from info (key='{k}'). Use Ticker.fast_info or history() instead", DeprecationWarning)
-            return None
-        elif k in info_retired_keys_exchange:
-            warnings.warn(f"Exchange data removed from info (key='{k}'). Use Ticker.fast_info or Ticker.get_history_metadata() instead", DeprecationWarning)
-            return None
-        elif k in info_retired_keys_marketCap:
-            warnings.warn(f"Market cap removed from info (key='{k}'). Use Ticker.fast_info instead", DeprecationWarning)
-            return None
-        elif k in info_retired_keys_symbol:
-            warnings.warn(f"Symbol removed from info (key='{k}'). You know this already", DeprecationWarning)
-            return None
-        return self.info[self._keytransform(k)]
-
-    def __setitem__(self, k, value):
-        self.info[self._keytransform(k)] = value
-
-    def __delitem__(self, k):
-        del self.info[self._keytransform(k)]
-
-    def __iter__(self):
-        return iter(self.info)
-    
-    def __len__(self):
-        return len(self.info)
-
-    def _keytransform(self, k):
-        return k
+_QUOTE_SUMMARY_URL_ = f"{_BASE_URL_}/v10/finance/quoteSummary"
 
 
 class FastInfo:
@@ -124,66 +92,69 @@ class FastInfo:
         _properties += ["fifty_day_average", "two_hundred_day_average", "ten_day_average_volume", "three_month_average_volume"]
         _properties += ["year_high", "year_low", "year_change"]
 
-        # Because released before fixing key case, need to officially support 
+        # Because released before fixing key case, need to officially support
         # camel-case but also secretly support snake-case
-        base_keys = [k for k in _properties if not '_' in k]
+        base_keys = [k for k in _properties if '_' not in k]
 
         sc_keys = [k for k in _properties if '_' in k]
 
-        self._sc_to_cc_key = {k:utils.snake_case_2_camelCase(k) for k in sc_keys}
-        self._cc_to_sc_key = {v:k for k,v in self._sc_to_cc_key.items()}
- 
+        self._sc_to_cc_key = {k: utils.snake_case_2_camelCase(k) for k in sc_keys}
+        self._cc_to_sc_key = {v: k for k, v in self._sc_to_cc_key.items()}
+
         self._public_keys = sorted(base_keys + list(self._sc_to_cc_key.values()))
         self._keys = sorted(self._public_keys + sc_keys)
 
     # dict imitation:
     def keys(self):
         return self._public_keys
+
     def items(self):
-        return [(k,self[k]) for k in self._public_keys]
+        return [(k, self[k]) for k in self._public_keys]
+
     def values(self):
         return [self[k] for k in self._public_keys]
+
     def get(self, key, default=None):
         if key in self.keys():
             if key in self._cc_to_sc_key:
                 key = self._cc_to_sc_key[key]
             return self[key]
         return default
+
     def __getitem__(self, k):
         if not isinstance(k, str):
-            raise KeyError(f"key must be a string")
-        if not k in self._keys:
+            raise KeyError(f"key must be a string not '{type(k)}'")
+        if k not in self._keys:
             raise KeyError(f"'{k}' not valid key. Examine 'FastInfo.keys()'")
         if k in self._cc_to_sc_key:
             k = self._cc_to_sc_key[k]
         return getattr(self, k)
+
     def __contains__(self, k):
         return k in self.keys()
+
     def __iter__(self):
         return iter(self.keys())
 
     def __str__(self):
         return "lazy-loading dict with keys = " + str(self.keys())
+
     def __repr__(self):
         return self.__str__()
 
     def toJSON(self, indent=4):
-        d = {k:self[k] for k in self.keys()}
-        return _json.dumps({k:self[k] for k in self.keys()}, indent=indent)
+        return json.dumps({k: self[k] for k in self.keys()}, indent=indent)
 
     def _get_1y_prices(self, fullDaysOnly=False):
         if self._prices_1y is None:
-            # Temporarily disable error printing
-            logging.disable(logging.CRITICAL)
-            self._prices_1y = self._tkr.history(period="380d", auto_adjust=False, keepna=True)
-            logging.disable(logging.NOTSET)
+            self._prices_1y = self._tkr.history(period="1y", auto_adjust=False, keepna=True)
             self._md = self._tkr.get_history_metadata()
             try:
                 ctp = self._md["currentTradingPeriod"]
                 self._today_open = pd.to_datetime(ctp["regular"]["start"], unit='s', utc=True).tz_convert(self.timezone)
                 self._today_close = pd.to_datetime(ctp["regular"]["end"], unit='s', utc=True).tz_convert(self.timezone)
                 self._today_midnight = self._today_close.ceil("D")
-            except:
+            except Exception:
                 self._today_open = None
                 self._today_close = None
                 self._today_midnight = None
@@ -192,7 +163,7 @@ class FastInfo:
         if self._prices_1y.empty:
             return self._prices_1y
 
-        dnow = pd.Timestamp.utcnow().tz_convert(self.timezone).date()
+        dnow = pd.Timestamp.now('UTC').tz_convert(self.timezone).date()
         d1 = dnow
         d0 = (d1 + datetime.timedelta(days=1)) - utils._interval_to_timedelta("1y")
         if fullDaysOnly and self._exchange_open_now():
@@ -202,18 +173,12 @@ class FastInfo:
 
     def _get_1wk_1h_prepost_prices(self):
         if self._prices_1wk_1h_prepost is None:
-            # Temporarily disable error printing
-            logging.disable(logging.CRITICAL)
-            self._prices_1wk_1h_prepost = self._tkr.history(period="1wk", interval="1h", auto_adjust=False, prepost=True)
-            logging.disable(logging.NOTSET)
+            self._prices_1wk_1h_prepost = self._tkr.history(period="5d", interval="1h", auto_adjust=False, prepost=True)
         return self._prices_1wk_1h_prepost
 
     def _get_1wk_1h_reg_prices(self):
         if self._prices_1wk_1h_reg is None:
-            # Temporarily disable error printing
-            logging.disable(logging.CRITICAL)
-            self._prices_1wk_1h_reg = self._tkr.history(period="1wk", interval="1h", auto_adjust=False, prepost=False)
-            logging.disable(logging.NOTSET)
+            self._prices_1wk_1h_reg = self._tkr.history(period="5d", interval="1h", auto_adjust=False, prepost=False)
         return self._prices_1wk_1h_reg
 
     def _get_exchange_metadata(self):
@@ -225,7 +190,7 @@ class FastInfo:
         return self._md
 
     def _exchange_open_now(self):
-        t = pd.Timestamp.utcnow()
+        t = pd.Timestamp.now('UTC')
         self._get_exchange_metadata()
 
         # if self._today_open is None and self._today_close is None:
@@ -252,8 +217,6 @@ class FastInfo:
         if self._currency is not None:
             return self._currency
 
-        if self._tkr._history_metadata is None:
-            self._get_1y_prices()
         md = self._tkr.get_history_metadata()
         self._currency = md["currency"]
         return self._currency
@@ -263,8 +226,6 @@ class FastInfo:
         if self._quote_type is not None:
             return self._quote_type
 
-        if self._tkr._history_metadata is None:
-            self._get_1y_prices()
         md = self._tkr.get_history_metadata()
         self._quote_type = md["instrumentType"]
         return self._quote_type
@@ -290,7 +251,9 @@ class FastInfo:
         if self._shares is not None:
             return self._shares
 
-        shares = self._tkr.get_shares_full(start=pd.Timestamp.utcnow().date()-pd.Timedelta(days=548))
+        # unit="D" rather than days=... so pandas does not emit the numpy>=2.5
+        # "generic unit" deprecation warning when constructing the Timedelta.
+        shares = self._tkr.get_shares_full(start=pd.Timestamp.now('UTC').date() - pd.Timedelta(548, unit="D"))
         # if shares is None:
         #     # Requesting 18 months failed, so fallback to shares which should include last year
         #     shares = self._tkr.get_shares()
@@ -328,7 +291,7 @@ class FastInfo:
         else:
             prices = prices[["Close"]].groupby(prices.index.date).last()
             if prices.shape[0] < 2:
-                # Very few symbols have previousClose despite no 
+                # Very few symbols have previousClose despite no
                 # no trading data e.g. 'QCSTIX'.
                 fail = True
             else:
@@ -347,12 +310,12 @@ class FastInfo:
             return self._reg_prev_close
         prices = self._get_1y_prices()
         if prices.shape[0] == 1:
-            # Tiny % of tickers don't return daily history before last trading day, 
+            # Tiny % of tickers don't return daily history before last trading day,
             # so backup option is hourly history:
             prices = self._get_1wk_1h_reg_prices()
             prices = prices[["Close"]].groupby(prices.index.date).last()
         if prices.shape[0] < 2:
-            # Very few symbols have regularMarketPreviousClose despite no 
+            # Very few symbols have regularMarketPreviousClose despite no
             # no trading data. E.g. 'QCSTIX'.
             # So fallback to original info[] if available.
             self._tkr.info  # trigger fetch
@@ -523,8 +486,6 @@ class FastInfo:
         except Exception as e:
             if "Cannot retrieve share count" in str(e):
                 shares = None
-            elif "failed to decrypt Yahoo" in str(e):
-                shares = None
             else:
                 raise
 
@@ -542,16 +503,18 @@ class FastInfo:
 
 
 class Quote:
-
-    def __init__(self, data: TickerData, proxy=None):
+    def __init__(self, data: YfData, symbol: str):
         self._data = data
-        self.proxy = proxy
+        self._symbol = symbol
 
         self._info = None
         self._retired_info = None
         self._sustainability = None
         self._recommendations = None
+        self._upgrades_downgrades = None
         self._calendar = None
+        self._sec_filings = None
+        self._valuation_measures = {}  # keyed by freq
 
         self._already_scraped = False
         self._already_fetched = False
@@ -560,79 +523,317 @@ class Quote:
     @property
     def info(self) -> dict:
         if self._info is None:
-            self._fetch(self.proxy)
-            self._fetch_complementary(self.proxy)
+            self._fetch_info()
+            self._fetch_complementary()
 
         return self._info
 
     @property
     def sustainability(self) -> pd.DataFrame:
         if self._sustainability is None:
-            raise YFNotImplementedError('sustainability')
+            result = self._fetch(modules=['esgScores'])
+            if result is None:
+                self._sustainability = pd.DataFrame()
+            else:
+                try:
+                    data = result["quoteSummary"]["result"][0]
+                except (KeyError, IndexError):
+                    if not YfConfig.debug.hide_exceptions:
+                        raise
+                    raise YFDataException(f"Failed to parse json response from Yahoo Finance: {result}")
+                self._sustainability = pd.DataFrame(data)
         return self._sustainability
 
     @property
     def recommendations(self) -> pd.DataFrame:
         if self._recommendations is None:
-            raise YFNotImplementedError('recommendations')
+            result = self._fetch(modules=['recommendationTrend'])
+            if result is None:
+                self._recommendations = pd.DataFrame()
+            else:
+                try:
+                    data = result["quoteSummary"]["result"][0]["recommendationTrend"]["trend"]
+                except (KeyError, IndexError):
+                    if not YfConfig.debug.hide_exceptions:
+                        raise
+                    raise YFDataException(f"Failed to parse json response from Yahoo Finance: {result}")
+                self._recommendations = pd.DataFrame(data)
         return self._recommendations
 
     @property
-    def calendar(self) -> pd.DataFrame:
+    def upgrades_downgrades(self) -> pd.DataFrame:
+        if self._upgrades_downgrades is None:
+            result = self._fetch(modules=['upgradeDowngradeHistory'])
+            if result is None:
+                self._upgrades_downgrades = pd.DataFrame()
+            else:
+                try:
+                    data = result["quoteSummary"]["result"][0]["upgradeDowngradeHistory"]["history"]
+                    if len(data) == 0:
+                        raise YFDataException(f"No upgrade/downgrade history found for {self._symbol}")
+                    df = pd.DataFrame(data)
+                    df = df.rename(columns={"epochGradeDate": "GradeDate", 'firm': 'Firm', 'toGrade': 'ToGrade', 'fromGrade': 'FromGrade', 'action': 'Action'})
+                    df = df.set_index('GradeDate')
+                    df.index = pd.to_datetime(df.index, unit='s')
+                    self._upgrades_downgrades = df
+                except (KeyError, IndexError):
+                    if not YfConfig.debug.hide_exceptions:
+                        raise
+                    raise YFDataException(f"Failed to parse json response from Yahoo Finance: {result}")
+        return self._upgrades_downgrades
+
+    @property
+    def calendar(self) -> dict:
         if self._calendar is None:
-            raise YFNotImplementedError('calendar')
+            self._fetch_calendar()
         return self._calendar
 
-    def _fetch(self, proxy):
+    @property
+    def sec_filings(self) -> dict:
+        if self._sec_filings is None:
+            f = self._fetch_sec_filings()
+            self._sec_filings = {} if f is None else f
+        return self._sec_filings
+
+    @property
+    def valuation_measures(self) -> pd.DataFrame:
+        return self.get_valuation_measures()
+
+    def get_valuation_measures(self, freq="quarterly", periods=5) -> pd.DataFrame:
+        """Valuation measures (market cap, P/E, P/S, P/B, EV/EBITDA, ...).
+
+        Returns a DataFrame with the 9 valuation measures as rows and a
+        ``Current`` column plus period-end date columns (newest first). Values
+        are raw numeric measures (floats, with ``NaN`` for missing cells); the
+        date column labels remain ``"M/D/YYYY"`` strings.
+
+        Args:
+            freq: period columns to return — "quarterly" (default), "monthly",
+                "yearly" or "trailing". The "Current" column always reflects the
+                latest trailing value.
+            periods: cap on the number of period (date) columns returned, newest
+                first. Must be an int >= 0 or None. The default of 5 matches the
+                column count the old key-statistics page showed. ``periods=0``
+                returns only the "Current" column (a 9x1 DataFrame); ``None``
+                (or a value larger than the available history) returns every
+                available period column. The ``valuation`` property uses this
+                default — call the method form to control ``periods``.
+
+        Returns:
+            pd.DataFrame: valuation measures, ``Current`` first, sliced to at
+                most ``periods`` period columns.
+        """
+        # Validate `periods` before any fetch so a bad value never hits the network.
+        if periods is not None:
+            # Accept any integer (incl. numpy ints), but reject bool — it is an
+            # int subclass yet a bool column count is almost always a mistake.
+            if isinstance(periods, bool) or not isinstance(periods, numbers.Integral):
+                raise TypeError(f"periods must be an int >= 0 or None, not {type(periods).__name__}")
+            if periods < 0:
+                raise ValueError("periods must be >= 0 or None")
+
+        if freq not in self._valuation_measures:
+            self._valuation_measures[freq] = self._fetch_valuation_measures(freq)
+        df = self._valuation_measures[freq]
+
+        # The full df is cached per-freq; apply the `periods` cap by slicing on
+        # return so different `periods` values reuse the one cached fetch. Return
+        # a copy (the sliced path already does) so a caller can't mutate the cache.
+        if periods is None or df.empty:
+            return df.copy()
+        date_cols = [c for c in df.columns if c != "Current"]
+        return df[["Current"] + date_cols[:periods]]
+
+    @staticmethod
+    def valid_modules():
+        return quote_summary_valid_modules
+
+    def _fetch(self, modules: list):
+        if not isinstance(modules, list):
+            raise YFException("Should provide a list of modules, see available modules using `valid_modules`")
+
+        modules = ','.join([m for m in modules if m in quote_summary_valid_modules])
+        if len(modules) == 0:
+            raise YFException("No valid modules provided, see available modules using `valid_modules`")
+        params_dict = {"modules": modules, "corsDomain": "finance.yahoo.com", "formatted": "false", "symbol": self._symbol, "lang": YfConfig.locale.lang, "region": YfConfig.locale.region}
+        try:
+            result = self._data.get_raw_json(_QUOTE_SUMMARY_URL_ + f"/{self._symbol}", params=params_dict)
+        except HTTPError as e:
+            if not YfConfig.debug.hide_exceptions:
+                raise
+            utils.get_yf_logger().error(str(e) + e.response.text)
+            return None
+        return result
+
+    def _fetch_additional_info(self):
+        params_dict = {"symbols": self._symbol, "formatted": "false", "lang": YfConfig.locale.lang, "region": YfConfig.locale.region}
+        try:
+            result = self._data.get_raw_json(f"{_QUERY1_URL_}/v7/finance/quote?", params=params_dict)
+        except HTTPError as e:
+            if not YfConfig.debug.hide_exceptions:
+                raise
+            utils.get_yf_logger().error(str(e) + e.response.text)
+            return None
+        return result
+
+    def _fetch_info(self):
         if self._already_fetched:
             return
         self._already_fetched = True
-        modules = ['summaryProfile', 'financialData', 'quoteType',
-                     'defaultKeyStatistics', 'assetProfile', 'summaryDetail']
-        result = self._data.get_raw_json(
-            _BASIC_URL_ + f"/{self._data.ticker}", params={"modules": ",".join(modules), "ssl": "true"}, proxy=proxy
-        )
-        result["quoteSummary"]["result"][0]["symbol"] = self._data.ticker
-        query1_info = next(
-            (info for info in result.get("quoteSummary", {}).get("result", []) if info["symbol"] == self._data.ticker),
-            None,
-        )
-        # Most keys that appear in multiple dicts have same value. Except 'maxAge' because
-        # Yahoo not consistent with days vs seconds. Fix it here:
-        for k in query1_info:
-            if "maxAge" in query1_info[k] and query1_info[k]["maxAge"] == 1:
-                query1_info[k]["maxAge"] = 86400
-        query1_info = {
-            k1: v1 
-            for k, v in query1_info.items() 
-            if isinstance(v, dict) 
-            for k1, v1 in v.items() 
-            if v1
-        }
+        modules = ['financialData', 'quoteType', 'defaultKeyStatistics', 'assetProfile', 'summaryDetail']
+        result = self._fetch(modules=modules)
+        additional_info = self._fetch_additional_info()
+
+        if result is None:
+            result = {}
+
+        if additional_info is not None:
+            result.update(additional_info)
+
+        query1_info = {}
+        for quote in ["quoteSummary", "quoteResponse"]:
+            quote_result = result.get(quote, {}).get("result") or []
+
+            if len(quote_result) > 0:
+                quote_result[0]["symbol"] = self._symbol
+                query_info = next(
+                    (info for info in quote_result if info.get("symbol") == self._symbol),
+                    None,
+                )
+                if query_info:
+                    query1_info.update(query_info)
+
+        # Normalize and flatten nested dictionaries while converting maxAge from days (1) to seconds (86400).
+        # This handles Yahoo Finance API inconsistency where maxAge is sometimes expressed in days instead of seconds.
+        processed_info = {}
+        for k, v in query1_info.items():
+
+            # Handle nested dictionary
+            if isinstance(v, dict):
+                for k1, v1 in v.items():
+                    if v1 is not None:
+                        processed_info[k1] = 86400 if k1 == "maxAge" and v1 == 1 else v1
+
+            elif v is not None:
+                processed_info[k] = v
+
+        query1_info = processed_info
+
         # recursively format but only because of 'companyOfficers'
+
         def _format(k, v):
             if isinstance(v, dict) and "raw" in v and "fmt" in v:
                 v2 = v["fmt"] if k in {"regularMarketTime", "postMarketTime"} else v["raw"]
             elif isinstance(v, list):
                 v2 = [_format(None, x) for x in v]
             elif isinstance(v, dict):
-                v2 = {k:_format(k, x) for k, x in v.items()}
+                v2 = {k: _format(k, x) for k, x in v.items()}
             elif isinstance(v, str):
                 v2 = v.replace("\xa0", " ")
             else:
                 v2 = v
             return v2
-        for k, v in query1_info.items():
-            query1_info[k] = _format(k, v)
-        self._info = query1_info
 
-    def _fetch_complementary(self, proxy):
+        self._info = {k: _format(k, v) for k, v in query1_info.items()}
+
+    def _fetch_valuation_measures(self, freq="quarterly"):
+        # Valuation measures come from the fundamentals-timeseries API (the same
+        # source as the income/balance-sheet/cash-flow statements) instead of
+        # scraping the key-statistics web page, which was fragile (it returned an
+        # empty table whenever Yahoo changed the page layout). The returned shape
+        # matches the previous scrape: measures as the index, a 'Current' column
+        # plus period-end date columns (newest first). Values are the raw numeric
+        # measures (floats, with NaN for missing cells) rather than the old
+        # display-formatted strings (e.g. '3.76T', '32.39'). ``freq``
+        # ('quarterly' / 'monthly' / 'yearly' / 'trailing') selects the period
+        # columns; 'Current' always comes from the trailing series.
+        prefix = _VALUATION_FREQ_PREFIX.get(freq)
+        if prefix is None:
+            raise ValueError(f"freq must be one of {list(_VALUATION_FREQ_PREFIX)}, not '{freq}'")
+        keys = list(_VALUATION_MEASURE_LABELS.keys())
+        # Always also fetch the 'trailing' series for the 'Current' column.
+        prefixes = sorted({prefix, "trailing"})
+        types = ",".join(f"{p}{k}" for k in keys for p in prefixes)
+        period1 = int(datetime.datetime(2016, 12, 31).timestamp())
+        period2 = int(pd.Timestamp.now("UTC").ceil("D").timestamp())
+        url = f"{_BASE_URL_}/ws/fundamentals-timeseries/v1/finance/timeseries/{self._symbol}"
+        params = {"symbol": self._symbol, "type": types, "period1": period1, "period2": period2}
+        try:
+            # cache_get (not get_raw_json) to match scrapers/fundamentals.py and
+            # benefit from response caching for the same timeseries endpoint.
+            response = self._data.cache_get(url, params=params)
+            data = json.loads(response.text)
+        except Exception as e:
+            if not YfConfig.debug.hide_exceptions:
+                raise
+            utils.get_yf_logger().error(f"Failed to fetch valuation measures: {e}")
+            return pd.DataFrame()
+
+        try:
+            result = (data.get("timeseries") or {}).get("result") or []
+            period = {}      # label -> {Timestamp: raw value}  (the requested freq)
+            trailing = {}    # label -> {Timestamp: raw value}
+            for item in result:
+                for type_name, points in item.items():
+                    if type_name in ("meta", "timestamp") or not isinstance(points, list):
+                        continue
+                    if prefix != "trailing" and type_name.startswith(prefix):
+                        base, target = type_name[len(prefix):], period
+                    elif type_name.startswith("trailing"):
+                        base, target = type_name[len("trailing"):], trailing
+                    else:
+                        continue
+                    label = _VALUATION_MEASURE_LABELS.get(base)
+                    if label is None:
+                        continue
+                    for point in points:
+                        if not point:
+                            continue
+                        as_of = point.get("asOfDate")
+                        value = (point.get("reportedValue") or {}).get("raw")
+                        if as_of is not None and value is not None:
+                            ts = pd.Timestamp(as_of).normalize()
+                            target.setdefault(label, {})[ts] = value
+            if prefix == "trailing":
+                period = trailing
+            if not period and not trailing:
+                return pd.DataFrame()
+
+            # 'Current' column = each measure's most recent trailing value.
+            current = {label: series[max(series)] for label, series in trailing.items() if series}
+
+            # Every period the API returns, newest first (no artificial cap).
+            dates = sorted({d for series in period.values() for d in series}, reverse=True)
+            date_cols = [f"{d.month}/{d.day}/{d.year}" for d in dates]
+            # Emit every measure as a row, even those with no data — the
+            # key-statistics page always listed all measures, so dropping them
+            # would lose rows the scrape kept (e.g. PEG Ratio / EV-EBITDA for
+            # BRK-B). Missing cells become NaN (the parse only stored non-None
+            # floats, so .get(..., nan) yields the raw value or NaN).
+            rows = {}
+            for label in _VALUATION_MEASURE_LABELS.values():
+                row = {"Current": current.get(label, _np.nan)}
+                series = period.get(label, {})
+                for d, col in zip(dates, date_cols):
+                    row[col] = series.get(d, _np.nan)
+                rows[label] = row
+            df = pd.DataFrame.from_dict(rows, orient="index")
+            df = df.reindex(list(_VALUATION_MEASURE_LABELS.values()))
+            df = df[["Current"] + date_cols]
+            df.index.name = None
+            return df
+        except Exception as e:
+            if not YfConfig.debug.hide_exceptions:
+                raise
+            utils.get_yf_logger().error(f"Failed to parse valuation measures: {e}")
+            return pd.DataFrame()
+
+    def _fetch_complementary(self):
         if self._already_fetched_complementary:
             return
         self._already_fetched_complementary = True
 
-        # self._scrape(proxy)  # decrypt broken
-        self._fetch(proxy)
+        self._fetch_info()
         if self._info is None:
             return
 
@@ -645,7 +846,7 @@ class Quote:
             # p = _re.compile(r'root\.App\.main = (.*);')
             # url = 'https://finance.yahoo.com/quote/{}/key-statistics?p={}'.format(self._ticker.ticker, self._ticker.ticker)
             # try:
-            #     r = session.get(url, headers=utils.user_agent_headers)
+            #     r = session.get(url)
             #     data = _json.loads(p.findall(r.text)[0])
             #     key_stats = data['context']['dispatcher']['stores']['QuoteTimeSeriesStore']["timeSeries"]
             #     for k in keys:
@@ -661,27 +862,86 @@ class Quote:
             #     pass
             #
             # For just one/few variable is faster to query directly:
-            url = "https://query1.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/{}?symbol={}".format(
-                self._data.ticker, self._data.ticker)
+            url = f"https://query1.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/{self._symbol}?symbol={self._symbol}"
             for k in keys:
                 url += "&type=" + k
             # Request 6 months of data
-            start = pd.Timestamp.utcnow().floor("D") - datetime.timedelta(days=365 // 2)
+            start = pd.Timestamp.now('UTC').floor("D") - datetime.timedelta(days=365 // 2)
             start = int(start.timestamp())
-            end = pd.Timestamp.utcnow().ceil("D")
+            end = pd.Timestamp.now('UTC').ceil("D")
             end = int(end.timestamp())
             url += f"&period1={start}&period2={end}"
 
-            json_str = self._data.cache_get(url=url, proxy=proxy).text
+            json_str = self._data.cache_get(url=url).text
             json_data = json.loads(json_str)
-            try:
-                key_stats = json_data["timeseries"]["result"][0]
-                if k not in key_stats:
-                    # Yahoo website prints N/A, indicates Yahoo lacks necessary data to calculate
-                    v = None
+            json_result = json_data.get("timeseries") or json_data.get("finance") or {}
+            if json_result.get("error") is not None:
+                raise YFException("Failed to parse json response from Yahoo Finance: " + str(json_result.get("error")))
+            result = json_result.get("result") or []
+            keydict = result[0] if result else {}
+            for k in keys:
+                if k in keydict and keydict[k]:
+                    self._info[k] = keydict[k][-1].get("reportedValue", {}).get("raw")
                 else:
-                    # Select most recent (last) raw value in list:
-                    v = key_stats[k][-1]["reportedValue"]["raw"]
-            except Exception:
-                v = None
-            self._info[k] = v
+                    self._info[k] = None
+
+    def _fetch_calendar(self):
+        # secFilings return too old data, so not requesting it for now
+        result = self._fetch(modules=['calendarEvents'])
+        if result is None:
+            self._calendar = {}
+            return
+
+        try:
+            self._calendar = dict()
+            _events = result["quoteSummary"]["result"][0]["calendarEvents"]
+            if 'dividendDate' in _events:
+                self._calendar['Dividend Date'] = datetime.datetime.fromtimestamp(_events['dividendDate']).date()
+            if 'exDividendDate' in _events:
+                self._calendar['Ex-Dividend Date'] = datetime.datetime.fromtimestamp(_events['exDividendDate']).date()
+            # splits = _events.get('splitDate')  # need to check later, i will add code for this if found data
+            earnings = _events.get('earnings')
+            if earnings is not None:
+                self._calendar['Earnings Date'] = [datetime.datetime.fromtimestamp(d).date() for d in earnings.get('earningsDate', [])]
+                self._calendar['Earnings High'] = earnings.get('earningsHigh', None)
+                self._calendar['Earnings Low'] = earnings.get('earningsLow', None)
+                self._calendar['Earnings Average'] = earnings.get('earningsAverage', None)
+                self._calendar['Revenue High'] = earnings.get('revenueHigh', None)
+                self._calendar['Revenue Low'] = earnings.get('revenueLow', None)
+                self._calendar['Revenue Average'] = earnings.get('revenueAverage', None)
+        except (KeyError, IndexError):
+            if not YfConfig.debug.hide_exceptions:
+                raise
+            raise YFDataException(f"Failed to parse json response from Yahoo Finance: {result}")
+
+
+    def _fetch_sec_filings(self):
+        result = self._fetch(modules=['secFilings'])
+        if result is None:
+            return None
+
+        filings = result["quoteSummary"]["result"][0]["secFilings"]["filings"]
+
+        # Improve structure
+        for f in filings:
+            if 'exhibits' in f:
+                f['exhibits'] = {e['type']:e['url'] for e in f['exhibits']}
+            f['date'] = datetime.datetime.strptime(f['date'], '%Y-%m-%d').date()
+
+        # Experimental: convert to pandas
+        # for i in range(len(filings)):
+        #     f = filings[i]
+        #     if 'exhibits' in f:
+        #         for e in f['exhibits']:
+        #             f[e['type']] = e['url']
+        #         del f['exhibits']
+        #     filings[i] = f
+        # filings = pd.DataFrame(filings)
+        # for c in filings.columns:
+        #     if c.startswith('EX-'):
+        #         filings[c] = filings[c].astype(str)
+        #         filings.loc[filings[c]=='nan', c] = ''
+        # filings = filings.drop('epochDate', axis=1)
+        # filings = filings.set_index('date')
+
+        return filings

@@ -1,6 +1,532 @@
 Change Log
 ===========
 
+1.8.0
+-----
+Feature
+- Price repair: fix split-like level shift that has no matching split, using 1h data #2990 @Shawn-Kim96
+- Analysis: add 'methodology' arg to select GAAP or Normalized EPS #2999 @louis75aubin-prog
+- Tickers: add info and calendar, fetched in parallel #3015 @louis75aubin-prog
+- Let ticker lookups recover after a bad response #3029 @idpfaff
+Fixes
+- fix: set freq on daily/weekly/monthly/quarterly price history #2962 @LeonxLJX
+- Treat "1h" as intraday in safe_merge_dfs #2980 @WatchTree-19
+- Rescale the live row by the detected unit factor for KWF #2979 @WatchTree-19
+- Use the dividend currency's FX ticker when converting to USD #2981 @WatchTree-19
+- Cache earnings dates by limit and offset #2983 @WatchTree-19
+- Support 60m in price reconstruction like 1h #2984 @WatchTree-19
+- fix: keep calendar caches consistent after failed requests #2988 @monody0007
+- Anchor 1wk/1mo/3mo index freq on Yahoo's bar labels #2985 @WatchTree-19
+- Keep earnings dates on their rows after dropping undated rows #2982 @WatchTree-19
+- Shift a start/end date forward when midnight falls in a DST gap #3001 @spicysharkco
+- Round only price columns when rounding=True #3000 @wavebyrd
+- Cache get_news results per count and tab #3003 @wavebyrd
+- Fix dividends/splits/capital_gains returning None instead of empty Series on price fetch failure #2977 @heykav
+- Keep merged dividends when intraday splits are out of range #3005 @wavebyrd
+- fix: keep weekly live bars inside their calendar week #3013 @jackiectl2
+- Send count as size when screen() switches predefined query to the offset API #3006 @wavebyrd
+- fix: replace deprecated inplace=True with assignment to eliminate Pandas4Warning (#3009) #3020 @dwaddle
+- Honour download(threads=N) concurrency cap #3019 @louis75aubin-prog
+- Fix get_news() returning empty list: use Yahoo's news GraphQL API (#3004) #3018 @ mehdyhaghy
+- Pass tz and session to FX PriceHistory in dividend conversion #3028 @ryanduguid
+Maintenance
+- perf: optimize option_chain namedtuple creation and add type hints #2965 @dwaddle
+- Drop the multitasking dependency #3026 @louis75aubin-prog
+
+1.7.0
+-----
+Features / improvements:
+- Make history_metadata lazy-load 'tradingPeriods' #2922
+Fixes
+- Improve robustness of YfData when behind a SOCKS5 proxy #2953
+Price repair:
+- Fix bug in volume-validation of stock-split-repair #2958
+
+1.6.0
+-----
+Features / improvements
+- Add missing balance sheet keys: FixedMaturityInvestments, EquityInves… #2879 @foley40
+- Fix: Screener: add dividendyield and dividendpershare.lasttwelvemonths #2888 @shanehull
+- Don't claim 'possibly delisted' when Yahoo explains the missing data #2903 @vignesh-nagarajan-vn
+- Fix error messages showing internal 15m interval for 30m requests #2900 @vignesh-nagarajan-vn
+Fixes:
+- Fix generic-unit timedelta DeprecationWarning for sub-day intervals (#2882) #2891 @DogInfantry
+- fix: read-only 'Adj Close' array crash in dividend-adjust repair #2897 @Kaif10
+- Fix AttributeError in Lookup error handling (self.ticker -> self.query) #2896 @nyxst4ck
+- Fix: handle null result from Yahoo API in _fetch_info #2906 @foley40
+- Fix multi-day interval TypeError and actually silence the numpy>=2.5 Timedelta warning #2915 @DMZ22
+Price repair:
+- Price repair fixes & improvements #2908
+- Fix: repair=True should not permanently convert GBp/ZAc/ILA prices to main currency #2907 @foley40
+- Price repair improvements #2943
+Docs / maintenance
+- Fix pandas 3 timezone assertion in test_download_multi_small_interval #2901 @vignesh-nagarajan-vn
+- docs: fix grammar and formatting in advanced documentation #2909 @Aaritp
+- Re-enable test_no_expensive_calls_introduced without requests_cache #2911 @dokson
+- Pin ruff ruleset for deterministic CI #2919 @dokson
+- Migrate packaging to pyproject.toml #2920 @dokson
+- Fix: NaN equality comparison  #2933 @foley40
+- Migrate to pyproject.toml #2849 @etbala
+- docs: state download()'s actual returned index timezone contract #2936 @aleks-drozy
+
+
+1.5.2
+-----
+Patches
+- Fix yfinance breaking with curl_cffi>=0.16
+
+1.5.1
+-----
+Minor
+- Fall back to chunked requests when single-URL fundamentals fetch times out #2811
+- Replace valuation-measures HTML scrape with timeseries API #2851
+Patches
+- Determine login and subscription tier via the subscriptions API #2845
+- Preserve user login cookies across cookie-strategy switches #2850
+- Normalize configured proxy strings #2853
+- Fix 404 Developer Guide link in CONTRIBUTING.md #2852
+- Fix typo in CONTRIBUTING.md: "updates" -> "update" #2858
+- Complementary info: guard against empty or malformed timeseries #2863
+- Fix missing comma splitting two equity screener EPS fields #2867
+- Fix _fetch_info handling of None responses #2869
+- Complementary info: guard against empty or missing timeseries result #2877
+Patches - price repair
+- Fix price-repair unit-switch sometimes applying twice #2842
+- Handle premarket silly games creating false-positive bad-dividend #2843
+- Price repair: fix error triggered by NaN volume #2859
+- Dividend repair: handle 'Adj Close' going to infinity #2860
+
+1.4.1
+-----
+Fix
+- Preserve Date/Datetime index name in yf.download() output #2832
+
+1.4.0
+-----
+Features
+- Add Auth class for Logging In #2761
+- Allow region scoping for Sector and Industry (closes #2601) #2803
+- Make curl_cffi optional with fallback to requests (closes #2692) #2802
+Fixes
+- Add 'repair' to get_history_metadata() #2777
+- Adding try block for added protection to "meta" data #2778
+- Fix: _dts_in_same_interval("1mo") ignored year #2780
+- Fix TypeError when data['chart'] is None in history.py (#2670) #2794
+- Fix dividends error on unlisted tickers #2797
+- Fix #2784: validate Market region and stop returning misleading status #2801
+- Make yf.download() reentrant by removing shared module globals #2805
+- Allow lang and region scoping for Ticker (closes #2582) #2804
+- Fix localized intraday download() always returning UTC #2825
+Maintenance
+- chore: fix typos (prividing -> providing, Reponse -> Response) #2779
+- Fix Failing Tests #2792
+- Simplify phantom-dividend repair branch + drive-by typo/lint fixes #2810
+- Drop frozendict hard dependency in favour of an internal fallback #2821
+
+1.3.0
+-----
+Features:
+- Add Valuations Measures Table from Statistics Page #2742
+- Add ETFQuery #2749
+Fix type regresssion in Ticker.dividends
+
+1.2.2
+-----
+Forgot to merge in #2695 and #2718 for release 1.2.1
+
+Features:
+- Add Currency to Analysis Data #2739
+Fixes:
+- Fix TypeError in history() when API returns None/malformed #2703
+- Fix thread-safety in download() with mutex lock #2718
+- Fix/fill devidends #2695
+Maintenance:
+- Refactor QueryBase to use typed Operator #2731
+Docs:
+- Fix/history period docstring #2709
+- chore: minor doc fixes #2716
+- docs: fix dev branch install command #2733
+
+1.2.1
+-----
+Force curl_cffi>=0.15, because CVE #2743
+Preserve currency in dividends #2695
+Improve download() thread-safety #2718
+
+1.2.0
+-----
+Features:
+- update exchange maps for equities and mutual funds. #2685
+Fixes:
+- handle Pandas to_numpy() returning read-only #2697
+
+1.1.0
+-----
+Features:
+- New price repair: capital gains double-counting #2667
+Fixes:
+- Fix Saudi Arabia MIC Code #2665 @salsugair
+- Add config to __all__ #2673 @kbluck
+- Fix Python 3.9 compatibility regression in calendars.py #2674 @orionnelson
+- Improve stock-split repair false-positives #2668
+- Docs for capital-gains repair; Fix warnings in price-repair 27cb8aa
+Already in main:
+- Upgrade to Pandas 3.0 (Fixes #2679) #2683
+
+1.0
+---
+yfinance been stable a long time now, time to grow up
+
+No breaking changes, but some deprecation warnings.
+
+Features:
+- New config class yf.config / Improve exception handling #2524
+- Feature: Earning Calendar (& other calendars) #2615 @ianmihura
+- Add optional retry mechanism for transient network errors #2627 @axisrow
+Fixes:
+- 'Industry' column names #2613 @danchev
+- Correct 30m interval alignment and filtering for NSE/early-open markets #2642 @biplavbarua
+- Screener's sector industry mapping #2648 @ericpien
+- Set period default to None in multi #2650 @evanreynolds9
+- price-div-repair dropping NaN rows #2651
+- Block curl_cffi version 0.14 #2653
+
+
+0.2.66
+------
+Screener: add Swiss exchange and industry field
+Support MIC #2579
+Fixes:
+- parse epoch dt #2573
+- earnings_dates #2591
+- merge intraday prices with divs/splits #2595
+- exceptions missing detail #2599
+
+0.2.65
+------
+Financials: ensure dtype float #2563
+Prices: fix handling arguments start/end/period #2561 #2562
+Price repair: when changing FX, update metadata #2558
+
+0.2.64
+------
+Prices:
+- handle dividends with FX, convert if repair=True  #2549
+- fix 'period' arg when start or end set  #2550
+earnings_dates: handle 'Event Type' properly  #2555
+
+0.2.63
+------
+Fix download(ISIN)  # 2531
+
+0.2.62
+------
+Fix prices 'period=max' sometimes failing  # 2509
+ISIN cache  #2516
+Proxy:
+- fix false 'proxy deprecated' messages
+- fix ISIN + proxy  #2514
+- replace print_once with warnings  #2523
+Error handling:
+- detect rate-limit during crumb fetch  #2491
+- replace requests.HTTPError with curl_cffi
+
+0.2.61
+------
+Fix ALL type hints in websocket #2493
+
+0.2.60
+------
+Fix cookie reuse, and handle DNS blocking fc.yahoo.com #2483
+Fixes for websocket:
+- relax protobuf version #2485
+- increase websockets version #2485
+- fix type hints #2488
+Fix predefined screen offset #2440
+
+0.2.59
+------
+Fix the fix for rate-limit #2452
+Feature: live price data websocket #2201
+
+0.2.58
+------
+Fix false rate-limit problem #2430
+Fix predefined screen size/count #2425
+
+0.2.57
+------
+Fix proxy msg & pass-thru #2418
+
+0.2.56
+------
+Features:
+- Ticker lookups #2364
+- Config #2391
+Fixes:
+- converting end epoch to localized dt #2378
+- info IndexError #2382
+- AttributeError: module 'requests.cookies' has no attribute 'update' #2388
+- fix_Yahoo_returning_live_separate() #2389
+
+0.2.55
+------
+Features
+- TTM financials #2321
+Fixes
+- info IndexError #2354
+- earnings dates TZ #2366
+- price repair tweaks & fixes #2368
+- history caching #2345
+- backup fetch TZ from info #2369
+Maintenance
+- log user agent #2326
+
+0.2.54
+------
+Hotfix user-agent #2277
+
+0.2.53
+------
+Fixes:
+- Fix: Failed to parse holders JSON data  #2234
+- Fix: Bad data in Holders #2244
+- Stop CSRF-cookie-fetch fail killing yfinance #2249
+- Fix Market Docs #2250
+- Fix: Broken "See also" links in documentation #2253
+- Fix: Interval check and error message formatting in multi.py #2256
+Improve:
+- Add pre- / post-stock prices (and other useful information) #2212
+- Warn user when use download() without specifying auto_adjust #2230
+- Refactor: Earnings Dates – Switch to API Fetching #2247
+- Improve prices div repair #2260
+Maintenance:
+- Add GitHub Actions workflow and fix failing tests #2233
+
+0.2.52
+------
+Features:
+- Improve Screener & docs #2207
+- Add Market summary & status #2175
+- Support custom period in Ticker.history() #2192
+- raise YfRateLimitError if rate limited #2108
+- add more options to Search #2191
+Fixes:
+- remove hardcoded keys in Analysis #2194
+- handle Yahoo changed Search response #2202
+Maintenance:
+- add optional dependencies to requirements.txt #2199
+
+0.2.51
+------
+Features:
+- Screener tweaks #2168
+- Search #2160
+- get_news() expose count #2173
+Fixes:
+- earnings_dates #2169
+
+0.2.50
+------
+Fixes:
+- price repair #2111 #2139
+- download() appearance 2109
+- isin() error #2099
+- growth_estimates #2127
+Also new docs #2132
+
+0.2.49
+------
+Fix prices-clean rarely discarding good data #2122
+
+0.2.47 and 0.2.48
+-----------------
+Add yf.download(multi_level_index)
+
+0.2.46
+------
+Fix regression in 0.2.45 #2094
+
+0.2.45
+------
+Features:
+- Screener #2066 @ericpien
+Fixes
+- Tickers keyerror #2068 @antoniouaa
+- IndexError in some history() debug messages #2087
+- improve dividend repair #2090
+Maintenance
+- fix unit tests contextual imports #2067
+- fix typos #2072 @algonell
+- add Pyright type checking #2059 @marco-carvalho
+
+0.2.44
+------
+Features:
+- fetch funds #2041
+- fetch sector & industry #2058
+Fixes:
+- improve dividend repair #2062
+
+0.2.43
+------
+Fix price-repair bug introduced in 0.2.42 #2036
+
+0.2.42
+------
+Features:
+- fetch SEC filings #2009
+- fetch analysis #2023 @Fidasek009
+- price repair extended to dividends & adjust #2031
+Fixes:
+- fix error on empty options chain #1995 @stevenbischoff
+- use dict.get() to safely access key in Holders #2013 @ericpien
+- fix datetime conversion with mixed timezones when ignore_tz is False #2016 @mreiche
+- handle faulty response object when getting news. #2021 @ericpien
+Maintenance:
+- prices: improve exceptions and logging #2000
+
+0.2.41
+------
+Improvements:
+- add keys to financials #1965 #1985
+- fetch Sustainability #1959
+- improve price-repair-zeroes #1990
+Fixes (prices):
+- fetching when period='max' #1967
+- metadata: Fix '1wk is invalid' & repeated calls #1970
+- Pandas warnings #1955 #1981
+- price repair syntax errors #1989
+Maintenance:
+- deprecate Ticker.earnings #1977
+
+0.2.40
+------
+Fix typo in 0.2.39 c7af213
+
+0.2.39
+------
+Fixes:
+- Fix switching session from/to requests_cache #1930
+Price repair:
+- Fix potential for price repair to discard price=0 rows #1874
+- Don't price-repair FX volume=0, is normal #1920
+- Improve 'sudden change' repair for splits & currency  #1931
+Information:
+- Fix help(yf.download) not showing the information about the function #1913 @vittoboa
+- Add more specific error throwing based on PR 1918 #1928 @elibroftw @marcofognog
+Maintenance:
+- Replace dead 'appdirs' package with 'platformdirs' #1896
+- Deprecate 'pandas_datareader', remove a deprecated argument #1897
+- Fix: datetime.datetime.utcnow() is deprecated ... #1922
+
+0.2.38
+------
+Fix holders & insiders #1908
+
+0.2.37
+------
+Small fixes:
+- Fix Pandas warnings #1838 #1844
+- Fix price repair bug, typos, refactor #1866 #1865 #1849
+- Stop disabling logging #1841
+
+0.2.36
+------
+Small fixes:
+- Update README.md for better copy-ability  #1823 
+- Name download() column levels  #1795 
+- Fix history(keepna=False) when repair=True  #1824 
+- Replace empty list with empty pd.Series  #1724 
+- Handle peewee with old sqlite  #1827 
+- Fix JSON error handling  #1830 #1833
+
+0.2.35
+------
+Internal fixes for 0.2.34
+
+0.2.34
+------
+Features:
+- Add Recommendations Trend Summary #1754
+- Add Recommendation upgrades & downgrades #1773
+- Add Insider Roster & Transactions #1772
+- Moved download() progress bar to STDERR #1776
+- PIP optional dependencies #1771
+- Set sensible min versions for optional 'nospam' reqs #1807
+Fixes
+- Fix download() DatetimeIndex on invalid symbols #1779
+- Fix invalid date entering cache DB #1796
+- Fix Ticker.calendar fetch #1790
+- Fixed adding complementary to info #1774
+- Ticker.earnings_dates: fix warning "Value 'NaN' has dtype incompatible with float64" #1810
+- Minor fixes for price repair and related tests #1768
+- Fix price repair div adjust #1798
+- Fix 'raise_errors' argument ignored in Ticker.history() #1806
+Maintenance
+- Fix regression: _get_ticker_tz() args were being swapped. Improve its unit test #1793
+- Refactor Ticker proxy #1711
+- Add Ruff linter checks #1756
+- Resolve Pandas FutureWarnings #1766
+
+0.2.33
+------
+Cookie fixes:
+- fix backup strategy #1759
+- fix Ticker(ISIN) #1760
+
+0.2.32
+------
+Add cookie & crumb to requests #1657
+
+0.2.31
+------
+- Fix TZ cache exception blocking import #1705 #1709
+- Fix merging pre-market events with intraday prices #1703
+
+0.2.30
+------
+- Fix OperationalError #1698
+
+0.2.29
+------
+- Fix pandas warning when retrieving quotes. #1672
+- Replace sqlite3 with peewee for 100% thread-safety #1675
+- Fix merging events with intraday prices #1684
+- Fix error when calling enable_debug_mode twice #1687
+- Price repair fixes #1688
+
+0.2.28
+------
+- Fix TypeError: 'FastInfo' object is not callable #1636
+- Improve & fix price repair #1633 #1660
+- option_chain() also return underlying data #1606
+
+0.2.27
+------
+Bug fixes:
+- fix merging 1d-prices with out-of-range divs/splits #1635
+- fix multithread error 'tz already in cache' #1648
+
+0.2.26
+------
+Proxy improvements
+- bug fixes #1371
+- security fix #1625
+
+0.2.25
+------
+Fix single ISIN as ticker #1611
+Fix 'Only 100 years allowed' error #1576
+
+0.2.24
+------
+Fix info[] missing values #1603
+
+0.2.23
+------
+Fix 'Unauthorized' error #1595
+
 0.2.22
 ------
 Fix unhandled 'sqlite3.DatabaseError' #1574
@@ -192,7 +718,7 @@ Jumping to 0.2 for this big update. 0.1.* will continue to receive bug-fixes
 - Fix timezone handling
 - Fix handling of missing data
 - Clean&format earnings_dates table
-- Add ``.get_earnings_dates()`` to retreive earnings calendar
+- Add ``.get_earnings_dates()`` to retrieve earnings calendar
 - Added ``.get_earnings_history()`` to fetch earnings data
 
 0.1.70
@@ -504,7 +1030,7 @@ Jumping to 0.2 for this big update. 0.1.* will continue to receive bug-fixes
 - Removed 5 second wait for every failed fetch
 - Reduced TTL for Yahoo!'s cookie
 - Keeps track of failed downloads and tries to re-download all failed downloads one more time before giving up
-- Added progress bar (can be turned off useing ``progress=False``)
+- Added progress bar (can be turned off using ``progress=False``)
 
 0.0.7
 -------

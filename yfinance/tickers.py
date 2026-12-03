@@ -21,29 +21,37 @@
 
 from __future__ import print_function
 
+import pandas as _pd
+
 from . import Ticker, multi
-# from collections import namedtuple as _namedtuple
+from .live import WebSocket
+from .data import YfData
+from .const import period_default
 
 
 class Tickers:
 
     def __repr__(self):
-        return 'yfinance.Tickers object <%s>' % ",".join(self.symbols)
+        return f"yfinance.Tickers object <{','.join(self.symbols)}>"
 
     def __init__(self, tickers, session=None):
         tickers = tickers if isinstance(
             tickers, list) else tickers.replace(',', ' ').split()
         self.symbols = [ticker.upper() for ticker in tickers]
-        self.tickers = {ticker:Ticker(ticker, session=session) for ticker in self.symbols}
+        self.tickers = {ticker: Ticker(ticker, session=session) for ticker in self.symbols}
+
+        self._data = YfData(session=session)
+
+        self._message_handler = None
+        self.ws = None
 
         # self.tickers = _namedtuple(
         #     "Tickers", ticker_objects.keys(), rename=True
         # )(*ticker_objects.values())
 
-    def history(self, period="1mo", interval="1d",
+    def history(self, period=period_default, interval="1d",
                 start=None, end=None, prepost=False,
                 actions=True, auto_adjust=True, repair=False,
-                proxy=None,
                 threads=True, group_by='column', progress=True,
                 timeout=10, **kwargs):
 
@@ -51,14 +59,12 @@ class Tickers:
             period, interval,
             start, end, prepost,
             actions, auto_adjust, repair, 
-            proxy,
             threads, group_by, progress,
             timeout, **kwargs)
 
-    def download(self, period="1mo", interval="1d",
+    def download(self, period='1mo if start & end None', interval="1d",
                  start=None, end=None, prepost=False,
                  actions=True, auto_adjust=True, repair=False, 
-                 proxy=None,
                  threads=True, group_by='column', progress=True,
                  timeout=10, **kwargs):
 
@@ -70,7 +76,6 @@ class Tickers:
                               period=period,
                               interval=interval,
                               prepost=prepost,
-                              proxy=proxy,
                               group_by='ticker',
                               threads=threads,
                               progress=progress,
@@ -82,9 +87,55 @@ class Tickers:
 
         if group_by == 'column':
             data.columns = data.columns.swaplevel(0, 1)
-            data.sort_index(level=0, axis=1, inplace=True)
+            data = data.sort_index(level=0, axis=1)
 
         return data
 
+    @property
+    def info(self) -> dict:
+        return self.get_info()
+
+    def get_info(self, threads=True, progress=False) -> dict:
+        """
+        Returns a dictionary symbol -> info dictionary.
+        A ticker that failed to fetch maps to an empty dictionary.
+
+        :Parameters:
+            threads: bool / int
+                How many tickers to fetch in parallel. Default is True (up to 4).
+                Requests stop once Yahoo rate-limits; calling again later
+                only fetches the tickers still missing.
+            progress: bool
+                Show progress bar. Default is False
+        """
+        return self._get_attr('info', threads, progress)
+
+    @property
+    def calendar(self) -> _pd.DataFrame:
+        """
+        Returns a DataFrame of events, earnings, and dividends, one row per ticker
+        """
+        return self.get_calendar()
+
+    def get_calendar(self, threads=True, progress=False) -> _pd.DataFrame:
+        """
+        Returns a DataFrame indexed by ticker. A ticker without calendar
+        or that failed to fetch is a row of NaN.
+        Parameters are the same as get_info().
+        """
+        return self._get_attr('calendar', threads, progress)
+
+    def _get_attr(self, attr_name, threads, progress):
+        results = multi._attr_impl(multi._AttrCtx(), self.tickers, attr_name,
+                                   threads=threads, progress=progress)
+        return multi._merge_attr(attr_name, results)
+
     def news(self):
         return {ticker: [item for item in Ticker(ticker).news] for ticker in self.symbols}
+
+    def live(self, message_handler=None, verbose=True):
+        self._message_handler = message_handler
+
+        self.ws = WebSocket(verbose=verbose)
+        self.ws.subscribe(self.symbols)
+        self.ws.listen(self._message_handler)
